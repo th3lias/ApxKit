@@ -1,96 +1,127 @@
-# A Toolbox for Polynomial Approximation
+# ApxKit: approximation of functions of many variables
 
-This repository contains a collection of polynomial approximation methodologies and [testing functions](https://www.sfu.ca/~ssurjano/integration.html). The toolbox is designed to be flexible and easy to use, allowing users to approximate functions using different polynomial bases and methods.
+ApxKit computes approximations of functions $f\colon [0,1]^d \to \mathbb{R}$ from function values and compares methods on many test functions. It contains
 
-The toolbox already includes the following methods:
-- Least Squares in various bases,
-- [Smolyak's Algorithm](https://encyclopediaofmath.org/wiki/Smolyak_algorithm) with the [Tasmanian](https://github.com/ORNL/TASMANIAN) library.
+- [**Smolyak's algorithm**](https://encyclopediaofmath.org/wiki/Smolyak_algorithm): interpolation on sparse grids,
+- **least squares** with random points, also for systems that are far too large to be stored,
+- **sparse recovery**: orthogonal matching pursuit (OMP), CoSaMP and the square-root LASSO (rLASSO), following [SparseRecovery](https://github.com/Zeppo1994/SparseRecovery) ([arXiv:2503.16209](https://arxiv.org/abs/2503.16209)).
 
-We are actively working on adding more methods and functionality such as testing possibilities for least squares on multi-node clusters and Wavelet bases.
+Everything runs on an NVIDIA GPU or on the CPU, and the same input always gives the same `results.csv`.
 
-The library is entirely written in [Python](https://www.python.org) and is designed to be modular, allowing users to easily extend its functionality. We tried to keep the code well-documented, and encourage contributions. Generally, we try to follow the [PEP8](https://peps.python.org/pep-0008/) style guide for Python code and an object-oriented approach. We welcome any feedback or suggestions for improvements.
+## Installation
 
-## Methodologies 🧮
+Python 3.11 or newer is needed. Create a virtual environment, and for a GPU install [PyTorch](https://pytorch.org/get-started/locally/) with CUDA first:
 
-As mentioned above, the toolbox currently includes some standard methods for polynomial approximation. Here, we briefly want to give an overview on our implementation. In the following, we consider the problem of approximating a function $f$ on the unit cube $[0,1]^d$ or $[-1,1]^d$. The approximation is given by a polynomial of degree $n$, i.e. $p_\star \in \mathcal{P}^n$, which solves the problem
+```bash
+python -m venv .venv
+source .venv/bin/activate                 # Windows: .venv\Scripts\activate
+pip install torch --index-url https://download.pytorch.org/whl/cu126
+pip install -e ".[test]"
+python -m pytest                          # optional
+```
 
-$$\min_{p \in \mathcal{P}^n} \left\lVert f - p \right\rVert$$
+## Quick start
 
-for some norm $\left\lVert \cdot \right\rVert$.
+```python
+import numpy as np
+from apxkit import Backend, LeastSquares, Legendre, Regression, Smolyak, UniformPoints
 
-### Least Squares 🟩📉
+def f(x):                                          # x has shape (number of points, d)
+    return np.exp(-np.abs(x - 0.3).mean(axis=1))[:, None]
 
-The least squares method is a standard approach for polynomial approximation. In general, least-squares tries to minimise the seminorm $\left\lVert \cdot \right\rVert_X$, defined by
+backend = Backend.create()                         # the GPU if there is one
+for method in (Smolyak(), Regression(LeastSquares(), UniformPoints(), Legendre())):
+    prepared = method.prepare(dim=10, scale=3, seed=42, backend=backend)
+    approximation = prepared.fit(f(prepared.points))    # one column per function
+    x = UniformPoints().sample(10_000, 10, seed=0, purpose="test")
+    print(np.sqrt(np.mean((approximation(x) - f(x)) ** 2)))
+```
 
-$$\left\lVert f - p \right\rVert_X^2 = \frac{1}{\lvert X \rvert} \sum_{x \in X} \left\lvert f(x) - p(x)\right\rvert^2.$$
+## Experiments
 
-In this context, $X$ is a (possibly random) set of points in the domain. To actually find the minimising polynomial, we consider the overdetermined linear system
+```bash
+python -m apxkit list                     # all experiments
+python -m apxkit run smoke                # compute what is missing, write results.csv
+python -m apxkit report smoke             # figures and LaTeX tables
+```
 
-$$A \cdot z = b$$
+| Experiment | Question | Dimensions | Time |
+|---|---|---|---|
+| `smoke` | Does everything work? | 2, 5, 10 | 1 min |
+| `high-dim-decay` | High dimension, variable $j$ has an importance of about $1/j$ | 10 to 100 | 12 h |
+| `high-dim-equal` | The same, but all variables are equally important | 10 to 100 | 12 h |
+| `high-dim-hard` | The same, with functions that get harder with $d$, as in our paper | 10 to 100 | 12 h |
+| `high-dim-large` | `high-dim-decay` with up to 2.7 million samples | 20 to 100 | 9 h |
+| `low-dim` | Sparse grids vs. random points ([arXiv:2506.24054](https://arxiv.org/abs/2506.24054)) | 2 to 10 | 17 h |
+| `low-dim-sparse` | Does sparse recovery beat least squares with the same samples? | 3, 5, 10 | 1 h |
+| `joint` | All methods on the functions of both papers, equally many samples | 6 | 3 h |
+| `sr-bump`, `sr-bsplines`, `sr-quadratic`, `sr-kink` | The four examples of [arXiv:2503.16209](https://arxiv.org/abs/2503.16209) | 5, 7, 6, 6 | 2 h together |
 
-for a matrix $A \in \mathbb{R}^{m \times n}$, a vector $z \in \mathbb{R}^n$ of coefficients and a vector $b \in \mathbb{R}^{m}$ of function values. The matrix $A$ is constructed from the basis functions evaluated at the points in $X$, i.e. $A_{ij} = \phi_j(x_i)$, where $\phi_j$ are the basis functions and $x_i$ are the points in $X$. In our case, various basis functions are implemented. The vector $b$ is given by $b_i = f(x_i)$ and the vector $z$ contains the coefficients of the polynomial in the chosen basis. The system can then be written as
+The times are for one RTX 2070 with 8 GB. Except for `smoke` they are estimates from its largest parts. Most of the time goes into the largest scales, and small problems come first, so the first results are there after minutes.
 
-$$p_{\star} = \sum_{j=0}^{n} z_{\star_j} \phi_j$$
+The definitions are in [`apxkit/experiments.py`](apxkit/experiments.py). An experiment is a list of methods, dimensions, scales and function families; new ones are a few lines.
 
-where $z_{\star_j}$ is the least-squares solution to above's system.
+**Output.** `results/<experiment>/results.csv` has one row per function with the errors $e_1, e_2, e_\infty$ and the relative errors. *Relative* means: divided by the error of the best constant. The value 1 thus means that nothing has been learned. (In high dimension many functions are almost constant, and an error relative to the norm of $f$ would look much better than it is.) Run times are in `timings.csv`.
 
-To actually compute the solution to the above system (in a numerically stable way) there exist various methods such as QR decomposition or Singular Value Decomposition (SVD). In our implementation, we use [Scipy](https://scipy.org)'s [lstsq](https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.lstsq.html) method which uses [Lapack](https://www.netlib.org/lapack/)'s [gelsy](https://www.netlib.org/lapack/explore-html/dc/d8b/group__gelsy.html) driver in the backend.
+**Nothing is computed twice.** Every result is a small file in `results/store`, whose name is a hash of everything it depends on. An interrupted run continues where it stopped. Small problems are computed first, so you can also stop on purpose and look at what is there (`report`). Experiments can be extended, and results from several machines are combined by copying the files into one folder. If you change the *code* such that results change, increase `RESULTS_VERSION` in [`apxkit/experiment.py`](apxkit/experiment.py).
 
-Even though, least squares is an extremely simple algorithm conceptually, it is of quite large importance in practice and theory, see
+**Cluster.** [`hpc/run.sh`](hpc/run.sh) runs an experiment as a SLURM job array; every job takes a part of the work (`--shard 2/8`).
 
-- [On the worst-case error of least squares algorithms for L2-approximation with high probability](https://arxiv.org/abs/2003.11947),
-- [Sampling projections in the uniform norm](https://arxiv.org/abs/2401.02220)
-- [Least Squares Optimization: from Theory to Practice](https://arxiv.org/abs/2002.11051).
+### Reproducibility
 
-### Smolyak's Algorithm 🤯🏎️
+There is no global random state. Every random number is determined by the seed and the *name* of the quantity it is used for (`apxkit/seeding.py`), so results do not depend on the order of the computations, on the other methods, or on how many scales are part of the run. Point sets are nested.
 
-Smolyak's algorithm is a method for constructing high-dimensional polynomial approximations using a sparse grid. The idea is to combine low-dimensional polynomial approximations in a way that reduces the number of points needed in total. This is particularly useful for high-dimensional problems, where the curse of dimensionality makes traditional methods infeasible. For this, consider the standard one-dimensional polynomial **interpolation**
+On the same machine `results.csv` is identical byte by byte. Different hardware (CPU or GPU, or two GPU models) or library versions round differently. This changes the direct methods in about the sixth digit; greedy methods can now and then select a different basis function.
 
-$$p = \sum_{i=0}^{n} f(x_i) \ell_i$$
+## How it works
 
-where $\ell_i$ are the Lagrange basis functions, i.e. $\ell_i(x_j) = \delta_{ij}$. In higher dimensions, we may formulate the interpolating basis $\ell_i$ as
+A method turns function values into coefficients $c$ of $p = \sum_{k \in \Lambda} c_k \, \phi_{k_1} \otimes \dots \otimes \phi_{k_d}$.
 
-$$\ell_i(\xi) = \bigotimes_{j=1}^{d} \ell_{i_j}(\xi_j) = \ell_{i_1}(\xi_1) \cdot \ell_{i_2}(\xi_2) \cdots \ell_{i_d}(\xi_d) = \prod_{j=1}^{d} \prod_{\substack{k=1 \\ k \neq i_j}}^{n_j} \frac{\xi_j - x_j^k}{x_j^{i_j} - x_j^k}$$
+| | File | Contents |
+|---|---|---|
+| where to sample | [`points.py`](apxkit/points.py) | uniform and Chebyshev distributed points |
+| basis functions | [`bases.py`](apxkit/bases.py) | Chebyshev, Legendre, cosine, Fourier, hat functions |
+| index set $\Lambda$ | [`index_sets.py`](apxkit/index_sets.py) | Smolyak, total degree, hyperbolic crosses |
+| the matrix | [`basis_matrix.py`](apxkit/basis_matrix.py) | fast products with $A = (\phi_k(x_i))_{i,k}$ |
+| how to solve $Ac \approx b$ | [`solvers/`](apxkit/solvers) | least squares, OMP, CoSaMP, rLASSO |
+| sparse grids | [`smolyak.py`](apxkit/smolyak.py) | Smolyak's algorithm |
+| all together | [`methods.py`](apxkit/methods.py) | `Smolyak()` and `Regression(solver, points, basis, ...)` |
+| test functions | [`functions.py`](apxkit/functions.py) | the [Genz functions](https://www.sfu.ca/~ssurjano/integration.html) and others |
+| comparison | [`experiment.py`](apxkit/experiment.py), [`store.py`](apxkit/store.py), [`report.py`](apxkit/report.py) | runs, results, figures |
 
-where $\xi = (\xi_1, \ldots, \xi_d)$ and
-$\{x_j^k \mid 1 \leq k \leq n_j,\ 1 \leq j \leq d\}$
-are the points used for interpolation and $i = (i_1, \dots, i_d) \in \mathbb{N}^d$ is a multiindex. There are many different ways to choose the points $x_j^k$. For example, we mostly use Chebyshev points, which are given by
+**Scale.** The effort is given by the scale $s$ of a sparse grid with $N(d, s)$ points. By default, `Regression` uses $2 N(d, s)$ random points, and least squares the same polynomials as the sparse grid.
 
-$$x_j^k = - \cos \left( \frac{\pi (k-1)}{n_j - 1} \right) \quad \text{for } k = 1, \ldots, n_j.$$
+**Least squares without storing the matrix.** For $d = 10$, $s = 6$ the matrix has $342\,850 \times 171\,425$ entries, 235 GB in single precision. The conjugate gradient method only needs products with $A$ and $A^\top$. Every basis function is a product of two functions that depend on fewer variables, $A_{i,(l,r)} = F_{il} F_{ir}$, and all of these together are a small matrix $F$ (here with 7665 columns). A product with $A$ thus becomes a few products of small dense matrices, which is what GPUs are best at. The splitting is described in [`index_sets.py`](apxkit/index_sets.py). The number of iterations depends on the condition number of $A$. Therefore we use Legendre instead of Chebyshev polynomials: they span the same space, so the approximation is the same, but they are almost orthogonal for uniform points. Small systems, and systems for which the iteration is slow, are preconditioned by a Cholesky factorisation in double precision.
 
-The multiindex $(i_1, \ldots, i_d)$ is used to restrict the polynomial degree in each dimension. In fact, Smolyak's construction upper-bounds the total degree of the polynomial by $n = \sum_{j=1}^{d} i_j \leq q$ for some $q > d$. Hence, $q$ is a resolution parameter (or scale). To make this algorithm efficient, one seeks to use overlapping point sets. This may be achieved by combining a doubling strategy for the number $n_j$, i.e. $n_j = 2^{j-1}+1$ for $j = 2, \dots, d$ and $n_1=1$ and using the Chebyshev points as above. Then, Smolyak's algorithm can be written in a recursive style as
+**Weights.** For points with density $\rho$, `Regression(..., weighted=True)` multiplies the equations by $\rho^{-1/2}$. For Chebyshev points in high dimension these weights vary so much that only a few samples count (for $d = 50$ about 15 of 10 202). Use uniform points there.
 
-$$A(q, d) = A(q-1, d) + \sum_{\lVert i \rVert_1 = q} \bigotimes_{j=1}^d \Delta_{i_j}$$
+**Sparse recovery** uses a dictionary that is larger than the number of samples, and looks for an approximation with few non-zero coefficients. With the same samples as least squares it can use basis functions that least squares cannot afford. The number of selected functions matters: with too many, OMP reproduces the samples but not the function in between. By default it is at most 10 % of the number of samples.
 
-where $\Delta_{i_j}$ is the difference operator
-$I_{i_{j}} - I_{i_{j}-1}$ and $I_{i_{j}}$
-is the interpolation operator
-$I_{i_{j}}(f) = \sum_{k=1}^{n_{i_j}} f\left( x^k \right) \ell_{i_j}$
-with $I_0 = 0$.
+**Smolyak's algorithm** solves a triangular system along one variable after the other, which takes about a second for $171\,425$ points. The formulas are in the docstring of [`smolyak.py`](apxkit/smolyak.py). See also [High dimensional polynomial interpolation on sparse grids](https://link.springer.com/article/10.1023/A:1018977404843) and [Smolyak's algorithm: A powerful black box for the acceleration of scientific computations](https://arxiv.org/abs/1703.08872).
 
-There is a large body of literature on Smolyak's algorithm. We refer to
+## Validation
 
-- the landmark paper [High dimensional polynomial interpolation on sparse grids](https://link.springer.com/article/10.1023/A:1018977404843),
-- [Smolyak's algorithm: A powerful black box for the acceleration of scientific computations](https://arxiv.org/abs/1703.08872) and
-- [User Manual: TASMANIAN Sparse Grids](https://mkstoyanov.github.io/tasmanian_aux_files/docs/TasmanianMathManual.pdf).
+```bash
+python -m validation.paper 5 4                             # published errors of our paper
+python -m validation.sparse_recovery ../SparseRecovery     # original OMP, CoSaMP, rLASSO
+```
 
-for further information.
-
-## How to install 🛠
-️In order to run the software, you need Python $\geq 3.10$ (we use 3.10) and the packages from requirements-X.txt, depending on your operating system. For running the implementation of Smolyak, we refer to the instructions on the [Tasmanian Github Page](https://ornl.github.io/TASMANIAN/rolling/md_Doxygen_Installation.html). This also needs the C++ build tools. If you are on windows, you can use the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools). For MacOS, you may use the Xcode command line tools or [Homebrew](https://formulae.brew.sh/formula/llvm). For Linux, you may use your distribution's compiler package (e.g. `build-essential`).
-
+The first script applies the current methods to the point sets and functions of the paper (`results/final_results`), the second one runs the original algorithms on the same samples as ours.
 
 ## How to cite 📝
 
 This toolbox was developed as part of a research project at the [Johannes Kepler University Linz](https://www.jku.at/en), Austria, and is intended for educational and research purposes. If you intend to use this toolbox for your own research, please cite the following paper:
 
 ```bibtex
-@article{EMU2025,
-  title={Sparse grids vs. random points for high-dimensional polynomial approximation},
-  author={J. Eggl, E. Mindlberger and M. Ullrich},
-  journal={arXiv preprint: 2506.24054},
-  year={2025},
-  url={https://arxiv.org/abs/2506.24054}
+@article{EMU2026,
+  author  = {Eggl, Jakob and Mindlberger, Elias and Ullrich, Mario},
+  title   = {Sparse grids vs. random points for high-dimensional polynomial approximation},
+  journal = {Advances in Computational Mathematics},
+  year    = {2026},
+  volume  = {52},
+  number  = {3},
+  pages   = {44},
+  doi     = {10.1007/s10444-026-10316-5}
 }
 ```
 
