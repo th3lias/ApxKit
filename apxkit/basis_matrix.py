@@ -63,6 +63,7 @@ class BasisMatrix:
         self.index_set = index_set
         self.backend = backend
         self.shape = (len(points), len(index_set))
+        self.cache = {}  # what a solver wants to keep; it is freed together with the matrix
 
         self._points = points
         self._weights = np.ones(len(points)) if weights is None else weights
@@ -151,14 +152,20 @@ class BasisMatrix:
         backend = Backend(self.backend.device, torch.float64)
         return BasisMatrix(self._points, self.basis, self.index_set, backend, self._weights)
 
-    def gram(self) -> Tensor:
-        """The matrix A.T @ A; needs memory for n^2 numbers."""
+    def gram(self, factor: Tensor | None = None) -> Tensor:
+        """
+        The matrix A.T @ A; needs memory for n^2 numbers.
+
+        :param factor: lower triangular matrix L; if given, A is replaced by A L^{-T}
+        """
         first, second = self._factor_numbers
         gram = torch.zeros(self.shape[1], self.shape[1], dtype=self.backend.dtype,
                            device=self.backend.device)
         for _, factors, scale in self._batches():
             for part, part_scale in zip(factors.split(1024, dim=1), scale.split(1024)):
                 dense = part[first] * part[second] * part_scale
+                if factor is not None:
+                    dense = torch.linalg.solve_triangular(factor, dense, upper=False)
                 gram.addmm_(dense, dense.T)
         return gram
 

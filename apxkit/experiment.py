@@ -1,6 +1,7 @@
 """Run many methods on many functions and collect the errors in a table."""
 
 import csv
+import gc
 import io
 import logging
 import time
@@ -183,6 +184,7 @@ def run_experiment(experiment: Experiment, store: ResultStore, backend: Backend,
         except (torch.OutOfMemoryError, MemoryError):
             log.error("%s: not enough memory, skipped", task)
             failed.append(str(task))
+        gc.collect()  # otherwise the matrices of this task may still be in memory during the next
         if backend.device.type == "cuda":
             torch.cuda.empty_cache()
     return failed
@@ -205,10 +207,13 @@ def write_tables(experiment: Experiment, store: ResultStore, directory: Path) ->
     The rows are in the order in which the experiment is defined, no matter when and where they
     were computed. ``results.csv`` contains nothing that changes from run to run.
 
-    Relative errors are errors divided by the error of the best constant, i.e. by the norm of
+    Relative errors are errors divided by the error of the constant mean(f), i.e. by the norm of
     f - mean(f). The value 1 means that nothing has been learned about the function. (In high
     dimension many functions are almost constant, and errors relative to f itself look much
     better than they are.) They are left out for constant functions.
+
+    In L_2 no constant is better than mean(f). In the maximum norm the best constant is the
+    midpoint of the range of f, whose error can be smaller by a factor of up to 2.
 
     :return: number of finished parts, number of all parts
     """

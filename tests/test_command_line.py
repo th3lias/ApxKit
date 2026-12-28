@@ -33,7 +33,9 @@ def test_run_in_parts_and_report(small_experiment, monkeypatch, tmp_path):
     rows = (tmp_path / "small/results.csv").read_text().splitlines()
     assert len(rows) == 1 + 2 * 2 * 4 * 5  # scales, methods, families, functions
     assert run(monkeypatch, "report", "small", "--results", tmp_path) == 0
-    assert (tmp_path / "small/figures/dim2_ell_2_median.pdf").exists()
+    for kind in ("absolute", "relative"):
+        assert (tmp_path / f"small/figures/{kind}/dim2_ell_2_median.pdf").exists()
+        assert (tmp_path / f"small/tables/{kind}/ell_2_median.tex").exists()
 
 
 @pytest.mark.parametrize("shard", ["0/2", "3/2", "2"])

@@ -4,11 +4,11 @@ Compare with the original algorithms of https://github.com/Zeppo1994/SparseRecov
 Both implementations get exactly the same samples of the piecewise quadratic function (Fun3)::
 
     git clone https://github.com/Zeppo1994/SparseRecovery ../SparseRecovery
-    python -m validation.sparse_recovery ../SparseRecovery
+    uv run --with tqdm python -m validation.sparse_recovery ../SparseRecovery
 
-The original code evaluates its matrices with pykeops, which does not exist for Windows. Here it
-gets an explicitly stored matrix instead, and a plain conjugate gradient method in place of the
-least-squares solver from deepinv. Everything else is the original code.
+The original code needs tqdm. It evaluates its matrices with pykeops, which does not exist for
+Windows. Here it gets an explicitly stored matrix instead, and a plain conjugate gradient method in
+place of the least-squares solver from deepinv. Everything else is the original code.
 """
 
 import argparse
@@ -35,12 +35,16 @@ class DenseOperator:
     def __init__(self, matrix: torch.Tensor, indices: torch.Tensor, adjoint: bool):
         self._matrix, self._adjoint = matrix, adjoint
         self._radix = (RADIUS + 1) ** torch.arange(DIM, device=matrix.device)
-        self._codes, self._order = torch.sort(indices.long() @ self._radix)
+        self._codes, self._order = torch.sort(self._encode(indices))
+
+    def _encode(self, indices: torch.Tensor) -> torch.Tensor:
+        """One number per index (CUDA has no matrix products of integers)."""
+        return (indices.long() * self._radix).sum(dim=1)
 
     def __call__(self, x, frequencies=None, prefactors=None):
         matrix = self._matrix
         if frequencies is not None and len(frequencies) != matrix.shape[1]:
-            codes = frequencies.long() @ self._radix
+            codes = self._encode(frequencies)
             matrix = matrix[:, self._order[torch.searchsorted(self._codes, codes)]]
         return matrix.T @ x if self._adjoint else matrix @ x
 

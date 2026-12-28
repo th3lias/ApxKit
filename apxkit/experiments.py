@@ -87,10 +87,12 @@ HIGH_DIM_HARD = high_dim(
     "high-dim-hard",
     "High dimension, functions as in arXiv:2506.24054: they get harder with d.",
     Difficulty(mean=1.0))
+
 HIGH_DIM_EQUAL = high_dim(
     "high-dim-equal",
     "High dimension, all variables equally important, but c_1 + ... + c_d = 5 for every d.",
     Difficulty(total=5.0))
+
 HIGH_DIM_DECAY = high_dim(
     "high-dim-decay",
     "High dimension, c_1 + ... + c_d = 5 and variable j has an importance of about 1/j.",

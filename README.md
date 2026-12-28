@@ -10,14 +10,20 @@ Everything runs on an NVIDIA GPU or on the CPU, and the same input always gives 
 
 ## Installation
 
-Python 3.11 or newer is needed. Create a virtual environment, and for a GPU install [PyTorch](https://pytorch.org/get-started/locally/) with CUDA first:
+We use [uv](https://docs.astral.sh/uv/). It creates the virtual environment `.venv` with the package versions from `uv.lock`, including PyTorch with CUDA (which also runs without a GPU):
 
 ```bash
-python -m venv .venv
+uv sync --extra test
 source .venv/bin/activate                 # Windows: .venv\Scripts\activate
+python -c "import torch; print(torch.cuda.is_available())"    # True if the GPU is used
+python -m pytest                          # optional
+```
+
+There is no `pip` in this environment. Use `uv pip list` to see the packages, and `uv add <package>` to add one. Without uv, create an environment with Python 3.11 or newer and run
+
+```bash
 pip install torch --index-url https://download.pytorch.org/whl/cu126
 pip install -e ".[test]"
-python -m pytest                          # optional
 ```
 
 ## Quick start
@@ -61,7 +67,9 @@ The times are for one RTX 2070 with 8 GB. Except for `smoke` they are estimates 
 
 The definitions are in [`apxkit/experiments.py`](apxkit/experiments.py). An experiment is a list of methods, dimensions, scales and function families; new ones are a few lines.
 
-**Output.** `results/<experiment>/results.csv` has one row per function with the errors $e_1, e_2, e_\infty$ and the relative errors. *Relative* means: divided by the error of the best constant. The value 1 thus means that nothing has been learned. (In high dimension many functions are almost constant, and an error relative to the norm of $f$ would look much better than it is.) Run times are in `timings.csv`.
+**Output.** `results/<experiment>/results.csv` has one row per function with the errors $e_1, e_2, e_\infty$ and the relative errors. *Relative* means: divided by the error of the constant function $\mathrm{mean}(f)$. The value 1 thus means that nothing has been learned. (In high dimension many functions are almost constant, and an error relative to the norm of $f$ would look much better than it is.) For $e_2$ this is the best constant; for $e_\infty$ the error of the best constant can be smaller by a factor of up to 2. Run times are in `timings.csv`.
+
+`report` writes all figures and LaTeX tables for both: `figures/absolute` and `tables/absolute` contain the errors themselves, as in our paper, `figures/relative` and `tables/relative` the relative ones.
 
 **Nothing is computed twice.** Every result is a small file in `results/store`, whose name is a hash of everything it depends on. An interrupted run continues where it stopped. Small problems are computed first, so you can also stop on purpose and look at what is there (`report`). Experiments can be extended, and results from several machines are combined by copying the files into one folder. If you change the *code* such that results change, increase `RESULTS_VERSION` in [`apxkit/experiment.py`](apxkit/experiment.py).
 
@@ -91,7 +99,7 @@ A method turns function values into coefficients $c$ of $p = \sum_{k \in \Lambda
 
 **Scale.** The effort is given by the scale $s$ of a sparse grid with $N(d, s)$ points. By default, `Regression` uses $2 N(d, s)$ random points, and least squares the same polynomials as the sparse grid.
 
-**Least squares without storing the matrix.** For $d = 10$, $s = 6$ the matrix has $342\,850 \times 171\,425$ entries, 235 GB in single precision. The conjugate gradient method only needs products with $A$ and $A^\top$. Every basis function is a product of two functions that depend on fewer variables, $A_{i,(l,r)} = F_{il} F_{ir}$, and all of these together are a small matrix $F$ (here with 7665 columns). A product with $A$ thus becomes a few products of small dense matrices, which is what GPUs are best at. The splitting is described in [`index_sets.py`](apxkit/index_sets.py). The number of iterations depends on the condition number of $A$. Therefore we use Legendre instead of Chebyshev polynomials: they span the same space, so the approximation is the same, but they are almost orthogonal for uniform points. Small systems, and systems for which the iteration is slow, are preconditioned by a Cholesky factorisation in double precision.
+**Least squares without storing the matrix.** For $d = 10$, $s = 6$ the matrix has $342\,850 \times 171\,425$ entries, 235 GB in single precision. The conjugate gradient method only needs products with $A$ and $A^\top$. Every basis function is a product of two functions that depend on fewer variables, $A_{i,(l,r)} = F_{il} F_{ir}$, and all of these together are a small matrix $F$ (here with 7665 columns). A product with $A$ thus becomes a few products of small dense matrices, which is what GPUs are best at. The splitting is described in [`index_sets.py`](apxkit/index_sets.py). The number of iterations depends on the condition number of $A$. Therefore we use Legendre instead of Chebyshev polynomials: they span the same space, so the approximation is the same, but they are almost orthogonal for uniform points. Small systems are solved directly by a QR factorisation in double precision, like in `lstsq`. The same is done for larger systems (up to $n = 20\,000$) if the iteration is slow, but then only the $n \times n$ matrix $R$ is stored, not $Q$. All this is described in [`least_squares.py`](apxkit/solvers/least_squares.py). Beware of uniform points in dimension 2: for scale 9 the condition number exceeds $10^{16}$, and the solution depends on how the solver treats rounding errors.
 
 **Weights.** For points with density $\rho$, `Regression(..., weighted=True)` multiplies the equations by $\rho^{-1/2}$. For Chebyshev points in high dimension these weights vary so much that only a few samples count (for $d = 50$ about 15 of 10 202). Use uniform points there.
 
@@ -102,8 +110,10 @@ A method turns function values into coefficients $c$ of $p = \sum_{k \in \Lambda
 ## Validation
 
 ```bash
-python -m validation.paper 5 4                             # published errors of our paper
-python -m validation.sparse_recovery ../SparseRecovery     # original OMP, CoSaMP, rLASSO
+# published errors of our paper
+python -m validation.paper 5 4
+# original OMP, CoSaMP, rLASSO (which need tqdm)
+uv run --with tqdm python -m validation.sparse_recovery ../SparseRecovery
 ```
 
 The first script applies the current methods to the point sets and functions of the paper (`results/final_results`), the second one runs the original algorithms on the same samples as ours.

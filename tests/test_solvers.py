@@ -10,7 +10,8 @@ from apxkit.points import ChebyshevPoints, UniformPoints
 from apxkit.seeding import uniforms
 from apxkit.solvers import CoSaMP, LeastSquares, OrthogonalMatchingPursuit, SquareRootLasso
 
-PLAIN = LeastSquares(always_factorise=0, never_factorise=0)
+PLAIN = LeastSquares(direct=0, never_factorise=0)
+FACTORISED = LeastSquares(direct=0, max_iterations=0)  # CholeskyQR
 
 
 def problem(backend, dim, scale, n_samples, basis=Chebyshev(), points=ChebyshevPoints(),
@@ -39,7 +40,8 @@ def sparse_coefficients(n, count, n_functions):
     return x
 
 
-@pytest.mark.parametrize("solver", [LeastSquares(), PLAIN], ids=["factorised", "plain"])
+@pytest.mark.parametrize("solver", [LeastSquares(), PLAIN, FACTORISED],
+                         ids=["direct", "plain", "factorised"])
 def test_least_squares(solver, backend):
     matrix = problem(backend, 4, 3, 300, Legendre(), weighted=True)
     values = uniforms((300, 4), 0, "values")
@@ -50,14 +52,41 @@ def test_least_squares(solver, backend):
     assert solution.iterations < 100
 
 
-def test_least_squares_with_large_condition_number(device):
-    # Uniform points in low dimension; needs double precision throughout.
-    matrix = problem(Backend.create(device), 2, 6, 700, Legendre(), UniformPoints())
-    values = np.exp(uniforms((700, 1), 0, "values"))
+@pytest.mark.parametrize("solver", [LeastSquares(), FACTORISED], ids=["direct", "factorised"])
+@pytest.mark.parametrize("scale, condition, accuracy", [(6, 1e3, 1e-9), (7, 1e6, 1e-5)])
+def test_least_squares_with_large_condition_number(solver, scale, condition, accuracy, device):
+    # Uniform points in dimension 2. With scale 7 a single Cholesky factorisation is not accurate
+    # any more, and iterating until a fixed tolerance is reached destroys the solution.
+    n_samples = 2 * len(SmolyakSet(2, scale))
+    matrix = problem(Backend.create(device), 2, scale, n_samples, Legendre(), UniformPoints())
+    x = matrix._points
+    values = np.stack([np.abs(x - w).sum(axis=1) for w in uniforms((40, 2), 0, "kinks")], axis=1)
     dense, expected = exact_solution(matrix, values)
-    assert np.linalg.cond(dense) > 1e3
-    coefficients = solve(LeastSquares(), matrix, values).coefficients.cpu().numpy()
-    np.testing.assert_allclose(coefficients, expected, rtol=0, atol=1e-8 * np.abs(expected).max())
+    assert np.linalg.cond(dense) > condition
+    coefficients = solve(solver, matrix, values).coefficients.cpu().numpy()
+    error = np.linalg.norm(coefficients - expected, axis=0) / np.linalg.norm(expected, axis=0)
+    assert np.all(error < accuracy)
+
+
+@pytest.mark.parametrize("solver", [LeastSquares(), LeastSquares(direct=0, patience=1)],
+                         ids=["direct", "factorised"])
+def test_least_squares_with_a_singular_matrix(solver, device):
+    # 160 equations for 65 functions, but only 40 different points.
+    points = np.repeat(UniformPoints().sample(40, 2, seed=1), 4, axis=0)
+    matrix = BasisMatrix(points, Legendre(), SmolyakSet(2, 4), Backend.create(device))
+    values = np.cos(points.sum(axis=1, keepdims=True))
+    _, expected = exact_solution(matrix, values)
+    coefficients = solve(solver, matrix, values).coefficients.cpu().numpy()
+    np.testing.assert_allclose(coefficients, expected, rtol=0, atol=1e-3 * np.abs(expected).max())
+
+
+@pytest.mark.parametrize("solver", [LeastSquares(), LeastSquares(direct=0)], ids=["direct", "plain"])
+def test_least_squares_with_few_samples_gives_the_smallest_solution(solver, device):
+    matrix = problem(Backend.create(device), 5, 3, 60)
+    values = uniforms((60, 3), 0, "values")
+    _, expected = exact_solution(matrix, values)
+    coefficients = solve(solver, matrix, values).coefficients.cpu().numpy()
+    np.testing.assert_allclose(coefficients, expected, rtol=0, atol=1e-4 * np.abs(expected).max())
 
 
 def test_least_squares_does_not_stop_early_with_huge_weights(device):
@@ -81,7 +110,7 @@ def test_iteration_stops_at_the_limit_of_the_precision(tolerance, device):
     values = np.stack([np.cos(k * x.sum(axis=1)) for k in range(1, 9)]
                       + [np.full(len(x), 1.0), x[:, 0] * x[:, 1]], axis=1)
     dense, expected = exact_solution(matrix, values)
-    solver = LeastSquares(tolerance, max_iterations=1000, always_factorise=0, never_factorise=0)
+    solver = LeastSquares(tolerance, max_iterations=1000, direct=0, never_factorise=0)
     solution = solve(solver, matrix, values)
     assert solution.converged and solution.iterations < 300
     error = dense @ (solution.coefficients.double().cpu().numpy() - expected)
@@ -134,7 +163,8 @@ def test_square_root_lasso_is_optimal(backend):
     assert np.all(np.count_nonzero(x, axis=0) < 60)
 
 
-@pytest.mark.parametrize("solver", [LeastSquares(), PLAIN, OrthogonalMatchingPursuit(max_atoms=10),
+@pytest.mark.parametrize("solver", [LeastSquares(), PLAIN, FACTORISED,
+                                    OrthogonalMatchingPursuit(max_atoms=10),
                                     CoSaMP(sparsity_per_sample=0.1), SquareRootLasso()], ids=repr)
 def test_scaling_and_zero_functions(solver, device):
     matrix = problem(Backend.create(device), 3, 2, 60, Legendre())

@@ -1,9 +1,12 @@
 """
 Figures and LaTeX tables from the CSV files that an experiment writes.
 
-They show relative errors: 1 is the error of the best constant.
+Everything about errors exists twice: in ``absolute`` with the errors themselves, as in
+arXiv:2506.24054, and in ``relative`` with the errors divided by those of the constant mean(f),
+see :func:`apxkit.experiment.write_tables`.
 """
 
+import itertools
 import math
 from collections.abc import Callable
 from pathlib import Path
@@ -11,7 +14,7 @@ from pathlib import Path
 import matplotlib
 import matplotlib.pyplot as plt
 import pandas as pd
-from matplotlib.ticker import FixedLocator, NullFormatter, NullLocator
+from matplotlib.ticker import FixedLocator, LogFormatterSciNotation, NullFormatter, NullLocator
 
 from apxkit.functions import FAMILIES
 from apxkit.store import write_atomically
@@ -30,6 +33,7 @@ _STYLE = {
 }
 _STATISTICS: dict[str, Callable] = {"median": lambda e: e.median(), "worst": lambda e: e.max()}
 _NORMS = {"ell_2": "$L_2$", "ell_infty": "max."}
+_KINDS = ("absolute", "relative")
 
 
 def write_report(directory: Path) -> list[Path]:
@@ -42,34 +46,28 @@ def write_report(directory: Path) -> list[Path]:
     matplotlib.use("Agg")
     results["f_name"] = pd.Categorical(results["f_name"], results["f_name"].unique())
     methods = list(results["method"].unique())
-    figures, files = directory / "figures", []
+    files = []
     with plt.rc_context(_STYLE):
-        for norm in _NORMS:
-            for statistic in _STATISTICS:
-                errors = _summarise(results, norm, statistic)
-                label = f"{statistic} relative {_NORMS[norm]} error"
-                for dim, group in errors.groupby("dim"):
-                    if group["scale"].nunique() > 1:
-                        files.append(_small_multiples(
-                            group, "n_samples", "number of samples", label, methods,
-                            f"$d = {dim}$", figures / f"dim{dim}_{norm}_{statistic}"))
-                for scale, group in errors.groupby("scale"):
-                    if group["dim"].nunique() > 2:
-                        files.append(_small_multiples(
-                            group, "dim", "dimension", label, methods,
-                            f"scale {scale}", figures / f"scale{scale}_{norm}_{statistic}"))
-        files.append(_runtimes(timings, methods, figures / "runtimes"))
-    for norm in _NORMS:
-        for statistic in _STATISTICS:
-            path = directory / "tables" / f"{norm}_{statistic}.tex"
-            write_atomically(path, _latex_table(_summarise(results, norm, statistic), methods))
-            files.append(path)
+        for kind, norm, statistic in itertools.product(_KINDS, _NORMS, _STATISTICS):
+            errors = _summarise(results, kind, norm, statistic)
+            files += _error_figures(errors, kind, f"{statistic} {kind} {_NORMS[norm]} error", methods,
+                                    directory / "figures" / kind, f"{norm}_{statistic}")
+            table = directory / "tables" / kind / f"{norm}_{statistic}.tex"
+            write_atomically(table, _latex_table(errors, methods))
+            files.append(table)
+        files.append(_runtimes(timings, methods, directory / "figures/runtimes"))
     return files
 
 
-def _summarise(results: pd.DataFrame, norm: str, statistic: str) -> pd.DataFrame:
-    """One relative error per family, dimension, scale and method; absolute if f = 0."""
-    error = results[f"relative_{norm}_error"].fillna(results[f"{norm}_error"])
+def _summarise(results: pd.DataFrame, kind: str, norm: str, statistic: str) -> pd.DataFrame:
+    """
+    One error per family, dimension, scale and method.
+
+    There is no relative error if f is constant; the absolute error is used instead.
+    """
+    error = results[f"{norm}_error"]
+    if kind == "relative":
+        error = results[f"relative_{norm}_error"].fillna(error)
     keys = ["f_name", "dim", "scale", "method", "n_samples"]
     grouped = results.assign(error=error).groupby(keys, observed=True, sort=False)["error"]
     return _STATISTICS[statistic](grouped).reset_index()
@@ -77,8 +75,25 @@ def _summarise(results: pd.DataFrame, norm: str, statistic: str) -> pd.DataFrame
 
 # -- figures --------------------------------------------------------------------------------------
 
-def _small_multiples(errors: pd.DataFrame, x: str, x_label: str, y_label: str, methods: list[str],
-                     title: str, path: Path) -> Path:
+def _error_figures(errors: pd.DataFrame, kind: str, label: str, methods: list[str],
+                   directory: Path, name: str) -> list[Path]:
+    """Errors over the number of samples for every dimension, and over d for every scale."""
+    files = []
+    for dim, group in errors.groupby("dim"):
+        if group["scale"].nunique() > 1:
+            files.append(_small_multiples(
+                group, kind, "n_samples", "number of samples", label, methods, f"$d = {dim}$",
+                directory / f"dim{dim}_{name}"))
+    for scale, group in errors.groupby("scale"):
+        if group["dim"].nunique() > 2:
+            files.append(_small_multiples(
+                group, kind, "dim", "dimension", label, methods, f"scale {scale}",
+                directory / f"scale{scale}_{name}"))
+    return files
+
+
+def _small_multiples(errors: pd.DataFrame, kind: str, x: str, x_label: str, y_label: str,
+                     methods: list[str], title: str, path: Path) -> Path:
     """One panel per function family, one line per method."""
     families = list(errors["f_name"].unique())
     n_columns = min(4, len(families))
@@ -96,9 +111,10 @@ def _small_multiples(errors: pd.DataFrame, x: str, x_label: str, y_label: str, m
         else:
             axis.xaxis.set_major_locator(FixedLocator(_thin_out(sorted(errors[x].unique()))))
             axis.xaxis.set_minor_locator(NullLocator())
-        axis.yaxis.set_minor_formatter(NullFormatter())
-        note = " (absolute)" if FAMILIES[family].noise else ""
+        note = " (absolute)" if kind == "relative" and FAMILIES[family].noise else ""
         axis.set_title(FAMILIES[family].label + note)
+    for axis in axes.flat[:len(families)]:
+        _label_logarithmic_axes(axis)
     for axis in axes.flat[len(families):]:
         axis.set_visible(False)
     for column in range(n_columns):  # the lowest visible panel of every column
@@ -125,10 +141,28 @@ def _runtimes(timings: pd.DataFrame, methods: list[str], path: Path) -> Path:
             line = panel[panel["method"] == method].sort_values("n_basis")
             axis.plot(line["n_basis"], line["seconds"], **_line_style(methods, method))
         axis.set(xscale="log", yscale="log", title=device, xlabel="number of basis functions")
+        _label_logarithmic_axes(axis)
     count = timings["n_functions"].max()
     axes[0, 0].set_ylabel(f"seconds to fit {count} functions")
     _legend(figure, methods, set(seconds["method"]))
     return _save(figure, path)
+
+
+def _label_logarithmic_axes(axes: plt.Axes) -> None:
+    """Label powers of ten or, if fewer than two are visible, some numbers in between as well."""
+    for axis, limits in ((axes.xaxis, axes.get_xlim()), (axes.yaxis, axes.get_ylim())):
+        if axis.get_scale() != "log":
+            continue
+        axis.set_minor_formatter(NullFormatter())
+        low, high = limits
+        exponents = range(math.floor(math.log10(low)), math.ceil(math.log10(high)) + 1)
+        for factors in ((1,), (1, 3), (1, 2, 5), range(1, 10), [1 + i / 10 for i in range(90)]):
+            ticks = [f * 10.0 ** e for e in exponents for f in factors if low <= f * 10.0 ** e <= high]
+            if len(ticks) >= 2:
+                break
+        if len(factors) > 1:
+            axis.set_major_locator(FixedLocator(_thin_out(ticks)))
+            axis.set_major_formatter(LogFormatterSciNotation(minor_thresholds=(math.inf, math.inf)))
 
 
 def _line_style(methods: list[str], method: str) -> dict:

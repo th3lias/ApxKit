@@ -3,6 +3,7 @@
 import dataclasses
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from apxkit import (Backend, ChebyshevPoints, CoSaMP, LeastSquares, Legendre,
@@ -19,7 +20,7 @@ EXPERIMENT = Experiment(
     methods={
         "Smolyak": Smolyak(),
         "LS": Regression(LeastSquares(), UniformPoints(), Legendre()),
-        "LS plain": Regression(LeastSquares(always_factorise=0), ChebyshevPoints(), Legendre(),
+        "LS plain": Regression(LeastSquares(direct=0), ChebyshevPoints(), Legendre(),
                                weighted=True),
         "OMP": Regression(OrthogonalMatchingPursuit(), UniformPoints(), Legendre(), dictionary=LARGE),
         "CoSaMP": Regression(CoSaMP(max_iterations=5), UniformPoints(), Legendre(),
@@ -115,12 +116,26 @@ def test_points_are_nested():
 
 
 def test_report(tmp_path):
-    results(EXPERIMENT, tmp_path)
+    methods = {name: EXPERIMENT.methods[name] for name in ("Smolyak", "LS")}
+    results(dataclasses.replace(EXPERIMENT, methods=methods, scales={2: (1, 2), 3: (1,), 4: (1,)}),
+            tmp_path)
     files = write_report(tmp_path)
     assert files and all(file.exists() for file in files)
     first = {file: file.read_bytes() for file in files}
     write_report(tmp_path)
     assert all(file.read_bytes() == content for file, content in first.items())
+
+    rows = pd.read_csv(tmp_path / "results.csv").query(
+        "f_name == 'GAUSSIAN' and dim == 2 and scale == 2 and method == 'Smolyak'")
+    noise = set()
+    for kind, column in (("absolute", "ell_2_error"), ("relative", "relative_ell_2_error")):
+        assert (tmp_path / f"figures/{kind}/dim2_ell_2_median.pdf").exists()
+        assert (tmp_path / f"figures/{kind}/scale1_ell_2_median.pdf").exists()
+        gaussian, rest = (tmp_path / f"tables/{kind}/ell_2_median.tex").read_text().split("Noise")
+        mantissa, exponent = f"{rows[column].median():.2e}".split("e")
+        assert rf"{mantissa} \cdot 10^{{{int(exponent)}}}" in gaussian
+        noise.add(rest)
+    assert len(noise) == 1  # f = 0 has no relative error, both tables show the absolute one
 
 
 def test_small_problems_come_first(tmp_path, monkeypatch):
