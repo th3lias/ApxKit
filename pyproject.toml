@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apxkit"
+version = "2.0.0"
+description = "Approximation of functions of many variables: sparse grids, least squares, sparse recovery"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.8",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "psutil>=5.9",
+    "scipy>=1.11",
+    "torch>=2.5",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["apxkit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 104
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "SIM"]
+ignore = [
+    "B007",  # the last value of a loop variable is used after the loop
+    "B008",  # default arguments are immutable dataclasses
+    "B905",  # zip without strict
+]
