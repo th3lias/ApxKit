@@ -67,11 +67,25 @@ The times are for one RTX 2070 with 8 GB. Except for `smoke` they are estimates 
 
 The definitions are in [`apxkit/experiments.py`](apxkit/experiments.py). An experiment is a list of methods, dimensions, scales and function families; new ones are a few lines.
 
-**Output.** `results/<experiment>/results.csv` has one row per function with the errors $e_1, e_2, e_\infty$ and the relative errors. *Relative* means: divided by the error of the constant function $\mathrm{mean}(f)$. The value 1 thus means that nothing has been learned. (In high dimension many functions are almost constant, and an error relative to the norm of $f$ would look much better than it is.) For $e_2$ this is the best constant; for $e_\infty$ the error of the best constant can be smaller by a factor of up to 2. Run times are in `timings.csv`.
+**Output.** `results/<experiment>/results.csv` has one row per function with the errors $e_1, e_2, e_\infty$ and the relative errors. *Relative* means: divided by the error of the constant function $\mathrm{mean}(f)$. The value 1 thus means that nothing has been learned. (In high dimension many functions are almost constant, and an error relative to the norm of $f$ would look much better than it is.) For $e_2$ this is the best constant; for $e_\infty$ the error of the best constant can be smaller by a factor of up to 2. Run times are in `timings.csv`. Everything that `run` prints is also appended to `log.txt`, or to `log-2-of-8.txt` for a part of the work.
 
 `report` writes all figures and LaTeX tables for both: `figures/absolute` and `tables/absolute` contain the errors themselves, as in our paper, `figures/relative` and `tables/relative` the relative ones.
 
 **Nothing is computed twice.** Every result is a small file in `results/store`, whose name is a hash of everything it depends on. An interrupted run continues where it stopped. Small problems are computed first, so you can also stop on purpose and look at what is there (`report`). Experiments can be extended, and results from several machines are combined by copying the files into one folder. If you change the *code* such that results change, increase `RESULTS_VERSION` in [`apxkit/experiment.py`](apxkit/experiment.py).
+
+**In the background.** A run can take hours. On Windows, this starts it without a window; you can close the terminal, but you have to stay signed in:
+
+```powershell
+Start-Process .venv\Scripts\python.exe -ArgumentList "-m apxkit run low-dim" -WindowStyle Hidden
+Get-Content results\low-dim\log.txt -Wait -Tail 20    # watch it; Ctrl+C only stops watching
+```
+
+On Linux:
+
+```bash
+nohup .venv/bin/python -m apxkit run low-dim > /dev/null 2>&1 &
+tail -f results/low-dim/log.txt
+```
 
 **Cluster.** [`hpc/run.sh`](hpc/run.sh) runs an experiment as a SLURM job array; every job takes a part of the work (`--shard 2/8`).
 

@@ -3,6 +3,8 @@
 import argparse
 import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from apxkit.backend import Backend
@@ -26,19 +28,52 @@ def main() -> int:
     experiment = EXPERIMENTS[arguments.experiment]
     directory = arguments.results / experiment.name
     store = ResultStore(arguments.results / "store")
-    failed: list[str] = []
-    if arguments.command == "run":
-        backend = Backend.create(arguments.device, experiment.precision)
-        log.info("%s on %s", experiment.name, backend.description)
-        failed = run_experiment(experiment, store, backend, arguments.shard)
-
-    n_done, n_total = write_tables(experiment, store, directory)
-    log.info("%d of %d results are available, see %s", n_done, n_total, directory)
     if arguments.command == "report":
+        _write_tables(experiment, store, directory)
         log.info("wrote %d figures and tables", len(write_report(directory)))
+        return 0
+
+    index, count = arguments.shard
+    name = "log.txt" if count == 1 else f"log-{index + 1}-of-{count}.txt"
+    with _log_file(directory / name):
+        try:
+            return _run(experiment, store, directory, arguments)
+        except KeyboardInterrupt:
+            log.warning("stopped by the user; the same command continues the run")
+            return 130  # as usual for Ctrl+C
+        except Exception:
+            log.exception("stopped by an error")
+            return 1
+
+
+def _run(experiment: Experiment, store: ResultStore, directory: Path,
+         arguments: argparse.Namespace) -> int:
+    backend = Backend.create(arguments.device, experiment.precision)
+    log.info("%s on %s", experiment.name, backend.description)
+    failed = run_experiment(experiment, store, backend, arguments.shard)
+    _write_tables(experiment, store, directory)
     for task in failed:
         log.error("not enough memory for %s", task)
     return 1 if failed else 0
+
+
+def _write_tables(experiment: Experiment, store: ResultStore, directory: Path) -> None:
+    n_done, n_total = write_tables(experiment, store, directory)
+    log.info("%d of %d results are available, see %s", n_done, n_total, directory)
+
+
+@contextmanager
+def _log_file(path: Path) -> Iterator[None]:
+    """Append everything that is logged to a file, too, so that nobody has to watch the run."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    log.addHandler(handler)
+    try:
+        yield
+    finally:
+        log.removeHandler(handler)
+        handler.close()
 
 
 def _parse_arguments() -> argparse.Namespace:
