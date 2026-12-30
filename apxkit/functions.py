@@ -73,6 +73,11 @@ class Difficulty:
         c = u * np.arange(1, dim + 1) ** -float(self.decay)
         return c / c.sum() * (dim * self.mean if self.total is None else self.total)
 
+    def draw(self, name: str, dim: int, count: int, seed: int) -> list[tuple[np.ndarray, np.ndarray]]:
+        """The parameters c and w of the first ``count`` members of a family."""
+        parameters = uniforms((count, 2, dim), seed, "function", name, dim)
+        return [(self.scale(u), w) for u, w in parameters]
+
 
 @dataclass(frozen=True, eq=False)
 class TestFunction:
@@ -110,9 +115,8 @@ def draw_functions(name: str, dim: int, count: int, seed: int,
         raise ValueError(f"{name} is only defined in dimension {family.only_dim}, not {dim}")
     if not family.has_parameters and not family.noise:
         count = 1
-    parameters = uniforms((count, 2, dim), seed, "function", name, dim)
-    return [TestFunction(family, difficulty.scale(u), w, (seed, "noise", name, dim, i))
-            for i, (u, w) in enumerate(parameters)]
+    return [TestFunction(family, c, w, (seed, "noise", name, dim, i))
+            for i, (c, w) in enumerate(difficulty.draw(name, dim, count, seed))]
 
 
 # -- functions used in arXiv:2506.24054 (and the rational peak) -----------------------------------

@@ -23,6 +23,8 @@ from apxkit.store import write_atomically
 # apart; every method has its own marker as well.
 _COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 _MARKERS = ["o", "s", "^", "D", "v", "P", "X", "*"]
+_LINES = ["-", "--"]  # after eight methods the colours are used again, with other markers
+MAX_METHODS = len(_COLORS) * len(_LINES)
 _STYLE = {
     "font.size": 9, "axes.titlesize": 9, "axes.edgecolor": "#b0b0b0", "axes.linewidth": 0.8,
     "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "axes.axisbelow": True,
@@ -167,10 +169,11 @@ def _label_logarithmic_axes(axes: plt.Axes) -> None:
 
 def _line_style(methods: list[str], method: str) -> dict:
     index = methods.index(method)
-    if index >= len(_COLORS):
-        raise ValueError(f"cannot distinguish more than {len(_COLORS)} methods in one figure")
-    return {"color": _COLORS[index], "marker": _MARKERS[index], "markeredgecolor": "white",
-            "markeredgewidth": 0.6}
+    if index >= MAX_METHODS:
+        raise ValueError(f"cannot distinguish more than {MAX_METHODS} methods in one figure")
+    group, position = divmod(index, len(_COLORS))
+    return {"color": _COLORS[position], "marker": _MARKERS[(position + group) % len(_MARKERS)],
+            "linestyle": _LINES[group], "markeredgecolor": "white", "markeredgewidth": 0.6}
 
 
 def _legend(figure: plt.Figure, methods: list[str], present: set[str]) -> None:

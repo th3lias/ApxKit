@@ -59,11 +59,14 @@ python -m apxkit report smoke             # figures and LaTeX tables
 | `high-dim-hard` | The same, with functions that get harder with $d$, as in our paper | 10 to 100 | 12 h |
 | `high-dim-large` | `high-dim-decay` with up to 2.7 million samples | 20 to 100 | 9 h |
 | `low-dim` | Sparse grids vs. random points ([arXiv:2506.24054](https://arxiv.org/abs/2506.24054)) | 2 to 10 | 17 h |
+| `paper-low-dim`, `paper-high-dim` | The published experiments with the published points and functions, see [below](#the-published-experiments) | 2 to 10, 11 to 100 | 1 day, 10 h (A100) |
 | `low-dim-sparse` | Does sparse recovery beat least squares with the same samples? | 3, 5, 10 | 1 h |
 | `joint` | All methods on the functions of both papers, equally many samples | 6 | 3 h |
+| `ls-vs-sparse` | Smolyak, LS and weighted LS vs. OMP, CoSaMP and rLASSO, all random methods with the same number of samples (needs a GPU with 16 GB) | 3, 6, 10 | 15 h |
+| `omp-combination` | OMP with uniform or Chebyshev points and four dictionaries, as in July 2026; stop it when the results are sufficient | 2 to 10 | 1 year |
 | `sr-bump`, `sr-bsplines`, `sr-quadratic`, `sr-kink` | The four examples of [arXiv:2503.16209](https://arxiv.org/abs/2503.16209) | 5, 7, 6, 6 | 2 h together |
 
-The times are for one RTX 2070 with 8 GB. Except for `smoke` they are estimates from its largest parts. Most of the time goes into the largest scales, and small problems come first, so the first results are there after minutes.
+The times are for one RTX 2070 with 8 GB, except for the published experiments. Except for `smoke` they are estimates from its largest parts. Most of the time goes into the largest scales, and small problems come first, so the first results are there after minutes.
 
 The definitions are in [`apxkit/experiments.py`](apxkit/experiments.py). An experiment is a list of methods, dimensions, scales and function families; new ones are a few lines.
 
@@ -88,6 +91,20 @@ tail -f results/low-dim/log.txt
 ```
 
 **Cluster.** [`hpc/run.sh`](hpc/run.sh) runs an experiment as a SLURM job array; every job takes a part of the work (`--shard 2/8`).
+
+### The published experiments
+
+`paper-low-dim` and `paper-high-dim` use exactly the points and functions ($c$ and $w$) of the journal version of [arXiv:2506.24054](https://arxiv.org/abs/2506.24054). [`apxkit/paper.py`](apxkit/paper.py) generates them again from the old seed, so they need no files. The results agree with the published errors in at least 6 digits (most of them in 12), unless these are close to rounding errors. Only the noise of the family `NOISE` is new.
+
+```bash
+python -m apxkit run paper-low-dim --results results/paper
+python -m apxkit run paper-high-dim --results results/paper
+python -m validation.paper                                     # compare with the published errors
+```
+
+With `--results results/paper` everything is stored in `results/paper/store`, which is the only store that is part of the repository (about 55 MB when both are complete). After the first run nobody has to compute this again: `python -m apxkit report paper-low-dim --results results/paper` writes all tables and figures from the store. Both experiments compute in double precision, for which consumer GPUs are very slow.
+
+To compare another method on the same points and functions, add it to `methods` in `as_published` in [`apxkit/experiments.py`](apxkit/experiments.py), with `PaperUniformPoints()` or `PaperChebyshevPoints()`. Only the new method is computed then.
 
 ### Reproducibility
 
@@ -124,13 +141,13 @@ A method turns function values into coefficients $c$ of $p = \sum_{k \in \Lambda
 ## Validation
 
 ```bash
-# published errors of our paper
+# published errors of our paper, here for dimension 5 and scale 4
 python -m validation.paper 5 4
 # original OMP, CoSaMP, rLASSO (which need tqdm)
 uv run --with tqdm python -m validation.sparse_recovery ../SparseRecovery
 ```
 
-The first script applies the current methods to the point sets and functions of the paper (`results/final_results`), the second one runs the original algorithms on the same samples as ours.
+The first script computes one part of the [published experiments](#the-published-experiments) and compares every error with the published one, the second one runs the original algorithms on the same samples as ours.
 
 ## How to cite 📝
 

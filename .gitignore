@@ -257,6 +257,12 @@ logs/
 results/final_results/high_dim/results_numerical_experiments.csv
 results/final_results/high_dim_chebyshev_test_points/results_numerical_experiments.csv
 
+# The results of paper-low-dim and paper-high-dim belong to the repository. Tables and figures can
+# be written from the store at any time (command "report").
+!/results/paper/
+/results/paper/*
+!/results/paper/store/
+
 
 
 # run configurations

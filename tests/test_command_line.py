@@ -5,6 +5,7 @@ import pytest
 
 import apxkit.__main__ as command_line
 from apxkit.experiments import EXPERIMENTS, SMOKE
+from apxkit.report import MAX_METHODS
 
 
 def run(monkeypatch, *arguments) -> int:
@@ -89,6 +90,6 @@ def test_out_of_memory_is_reported_and_the_rest_is_computed(small_experiment, mo
 def test_experiments_are_well_defined(experiment):
     tasks = experiment.tasks()
     assert tasks and all(task.families for task in tasks)
-    assert len(experiment.methods) <= 8  # colours in the figures
+    assert len(experiment.methods) <= MAX_METHODS  # styles in the figures
     configs = [str(task.config(family)) for task in tasks for family in task.families]
     assert len(set(configs)) == len(configs)

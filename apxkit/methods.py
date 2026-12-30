@@ -174,6 +174,34 @@ class HyperbolicCrossDictionary(Dictionary):
 
 
 @dataclass(frozen=True)
+class EnlargedCrossDictionary(Dictionary):
+    """
+    The hyperbolic cross of radius ``radius_factor * R``, where R is the smallest radius for which
+    it has at least as many functions as the sparse grid has points; for d <= 15 only.
+
+    Beware that its size grows much faster than the radius: for d = 10 and scale 6 the cross has
+    257 024 functions for the factor 1, and 52.8 million for the factor 20.
+    """
+
+    radius_factor: int = 1
+
+    def index_set(self, dim: int, scale: int, basis: Basis) -> IndexSet:
+        target = smolyak_size(dim, scale)
+
+        def cross(radius: int) -> IndexSet:
+            return HyperbolicCross(dim, radius, basis.two_sided)
+
+        # Double the radius until the set is large enough, then bisect.
+        low, high = 0, 1
+        while len(cross(high)) < target:
+            low, high = high, 2 * high
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (middle, high) if len(cross(middle)) < target else (low, middle)
+        return cross(self.radius_factor * high)
+
+
+@dataclass(frozen=True)
 class ShiftedCrossDictionary(Dictionary):
     """
     The largest set {k : (1 + k_1) * ... * (1 + k_d) <= R} with at most ``factor`` times as

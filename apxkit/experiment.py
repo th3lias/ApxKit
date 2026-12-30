@@ -16,7 +16,7 @@ from apxkit.backend import Backend
 from apxkit.basis_matrix import BasisMatrix
 from apxkit.functions import FAMILIES, Difficulty, draw_functions
 from apxkit.index_sets import smolyak_size
-from apxkit.methods import Method, PreparedMethod
+from apxkit.methods import Method, PreparedMethod, SampleRule
 from apxkit.points import RandomPoints, UniformPoints
 from apxkit.store import ResultStore, describe, write_atomically
 
@@ -37,7 +37,8 @@ class Experiment:
     :param families: names from :data:`apxkit.functions.FAMILIES`
     :param max_samples: do not run a method (given by its name) with more samples than this
     :param n_functions: number of random functions per family
-    :param n_test_points: number of random points at which the errors are measured
+    :param n_test_points: number of random points at which the errors are measured; a rule if it
+        depends on the dimension and scale
     """
 
     name: str
@@ -49,7 +50,7 @@ class Experiment:
     n_functions: int = 50
     difficulty: Difficulty = Difficulty()
     test_points: RandomPoints = UniformPoints()
-    n_test_points: int = 50_000
+    n_test_points: int | SampleRule = 50_000
     seed: int = 42
     precision: str = "single"
 
@@ -95,7 +96,7 @@ class Task:
             "n_functions": e.n_functions,
             "difficulty": describe(e.difficulty),
             "test_points": describe(e.test_points),
-            "n_test_points": e.n_test_points,
+            "n_test_points": describe(e.n_test_points),
             "seed": e.seed,
             "precision": e.precision,
         }
@@ -109,7 +110,10 @@ class Task:
 
         e, clock = self.experiment, _Clock(backend)
         prepared = self.method.prepare(self.dim, self.scale, e.seed, backend)
-        test_points = e.test_points.sample(e.n_test_points, self.dim, e.seed, "test")
+        n_test_points = e.n_test_points
+        if isinstance(n_test_points, SampleRule):
+            n_test_points = n_test_points.count(self.dim, self.scale)
+        test_points = e.test_points.sample(n_test_points, self.dim, e.seed, "test")
         test_matrix = BasisMatrix(test_points, prepared.basis, prepared.index_set, backend)
         setup_seconds = clock.lap()
 

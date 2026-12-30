@@ -3,8 +3,10 @@ from itertools import product
 import numpy as np
 import pytest
 
+from apxkit.bases import Chebyshev
 from apxkit.index_sets import (HyperbolicCross, ShiftedHyperbolicCross, SmolyakSet, TotalDegreeSet,
                                smolyak_level, smolyak_size)
+from apxkit.methods import EnlargedCrossDictionary
 
 CASES = [
     (SmolyakSet, lambda k: sum(smolyak_level(k)), 3),
@@ -44,3 +46,14 @@ def test_known_sizes_of_sparse_grids():
     # The numbers of samples in the published results.
     assert [smolyak_size(2, s) for s in range(1, 5)] == [5, 13, 29, 65]
     assert smolyak_size(10, 6) == 171425
+
+
+@pytest.mark.parametrize("dim, scale, radius, size", [(2, 3, 7, 31), (3, 5, 22, 459), (10, 1, 1, 1024),
+                                                      (10, 3, 2, 6144)])
+def test_enlarged_cross(dim, scale, radius, size):
+    """The smallest cross with as many functions as the sparse grid, then a multiple of its radius."""
+    smallest = EnlargedCrossDictionary(1).index_set(dim, scale, Chebyshev())
+    assert (smallest.budget, len(smallest)) == (radius, size)
+    assert len(smallest) >= smolyak_size(dim, scale)
+    assert radius == 1 or len(HyperbolicCross(dim, radius - 1)) < smolyak_size(dim, scale)
+    assert EnlargedCrossDictionary(5).index_set(dim, scale, Chebyshev()).budget == 5 * radius

@@ -35,6 +35,7 @@ explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-ra"  # list all tests that did not pass, with the reason
 pythonpath = ["."]
 
 [tool.ruff]
